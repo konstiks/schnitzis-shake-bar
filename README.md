@@ -20,3 +20,11 @@ Ein kleines HTML5-Merge-Spiel: Schieb Drinks über die Theke. Treffen zwei gleic
 ## Online-Bestenliste
 
 Die Tabelle und Zugriffsregeln stehen in `supabase.sql`. Alle dürfen lesen und neue Einträge anlegen, ändern oder löschen geht nur im Supabase-Dashboard (Table Editor → scores).
+
+## iOS-App (TestFlight)
+
+Im Ordner `ios/` liegt ein Xcode-Projekt, das das Spiel als iOS-App verpackt (WKWebView, Spiel liegt offline in der App, Bestenliste läuft weiter über Supabase).
+
+- Nach Änderungen am Spiel: `ios/sync-web.sh` ausführen, damit die App die neue `index.html` bekommt.
+- In Xcode `ios/ShakeBar.xcodeproj` öffnen, unter Signing & Capabilities das Team wählen, dann Product → Archive → Distribute App → TestFlight.
+- Bundle-ID: `com.konstiks.schnitzisshakebar`
