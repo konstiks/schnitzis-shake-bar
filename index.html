@@ -136,6 +136,8 @@ button.go.small{font-size:16px; padding:8px 14px; box-shadow:0 4px 0 #138067}
 .tut .nav{flex:none; display:flex; align-items:center; justify-content:space-between; gap:10px}
 .tut .nav .go{padding:10px 22px; font-size:20px; min-height:48px}
 button.link{background:none; border:none; font:800 14px var(--body); color:#8a5a7a; text-decoration:underline; cursor:pointer; padding:12px 6px; min-height:44px}
+#freshBtn{display:block; margin:6px auto 0}
+.resume-note{font-weight:800}
 button.link:focus-visible{outline:3px solid var(--gold); outline-offset:2px; border-radius:8px}
 @media (prefers-reduced-motion: reduce){ .sign{animation:none} .ladder img.pop{animation:none} .tut .pic .hand{animation:none} }
 </style>
@@ -164,7 +166,9 @@ button.link:focus-visible{outline:3px solid var(--gold); outline-offset:2px; bor
           <h3 id="boardStartTitle">Bestenliste</h3>
           <ol class="board" id="boardStart"></ol>
         </div>
+        <p class="resume-note" id="resumeNote" hidden></p>
         <button class="go" id="startBtn">Los geht's</button>
+        <button class="link" id="freshBtn" type="button" hidden>Neues Spiel starten</button>
       </div>
     </div>
     <div class="overlay" id="tutOv" hidden role="dialog" aria-modal="true" aria-labelledby="tutTitle">
@@ -739,6 +743,7 @@ function spawnHeld() {
 }
 function clampX(x, r) { return Math.max(TABLE.l + r, Math.min(TABLE.r - r, x)); }
 function newGame() {
+  clearSave();
   bodies = []; particles = []; floaters = [];
   score = 0; maxLevel = 2; combo = 0; dangerT = 0; recordAtStart = record;
   nextLevel = rollLevel(); spawnHeld();
@@ -761,7 +766,7 @@ function shoot() {
   sfx.shoot();
 }
 function gameOver() {
-  state = 'over'; sfx.over();
+  state = 'over'; sfx.over(); clearSave();
   const isNew = score > recordAtStart;
   if (score > record) record = score;
   saveRecord();
@@ -1075,7 +1080,12 @@ $('helpBtn').addEventListener('click', () => {
   openTut(state === 'play' || state === 'help' ? 'play' : state === 'over' ? 'over' : 'start');
 });
 
-$('startBtn').addEventListener('click', () => { if (tutSeen) newGame(); else openTut('first'); });
+let saved = null;
+$('startBtn').addEventListener('click', () => {
+  if (saved) { saved = null; resumeGame(); }
+  else if (tutSeen) newGame(); else openTut('first');
+});
+$('freshBtn').addEventListener('click', () => { saved = null; newGame(); });
 $('againBtn').addEventListener('click', newGame);
 $('nameForm').addEventListener('submit', e => {
   e.preventDefault();
@@ -1093,6 +1103,57 @@ $('nameForm').addEventListener('submit', e => {
 });
 renderBoards();
 loadOnline().then(renderBoards);
+
+// ---------- Spielstand merken (beim Verlassen der App / des Tabs) ----------
+const SAVE_KEY = 'schnitzi_save';
+const r1 = v => Math.round(v * 10) / 10;
+function saveGame() {
+  if (state !== 'play' && state !== 'help') return;
+  const data = {
+    v: 1, score, maxLevel, recordAtStart, nextLevel, aimX: r1(aimX),
+    held: held ? held.level : null,
+    bodies: bodies.filter(b => !b.dead).map(b => [b.level, r1(b.x), r1(b.y), r1(b.vx), r1(b.vy)]),
+  };
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch (e) {}
+}
+function clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch (e) {} }
+function loadSave() {
+  try {
+    const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+    if (!d || d.v !== 1 || !Array.isArray(d.bodies)) return null;
+    const ok = l => Number.isInteger(l) && l >= 0 && l <= MAX;
+    const fin = n => typeof n === 'number' && isFinite(n);
+    if (!ok(d.nextLevel) || !fin(d.score) || !fin(d.aimX)) return null;
+    if (d.held !== null && !ok(d.held)) return null;
+    d.bodies = d.bodies.filter(b => Array.isArray(b) && ok(b[0]) && b.slice(1, 5).every(fin));
+    return d;
+  } catch (e) { return null; }
+}
+// Gespeicherten Stand auf die Theke legen (Spiel bleibt pausiert, bis man „Weiterspielen“ tippt)
+function restoreBoard(d) {
+  bodies = d.bodies.map(([l, x, y, vx, vy]) => {
+    const b = makeBody(l, clampX(x, DRINKS[l].r), Math.max(TABLE.t + DRINKS[l].r, Math.min(TABLE.b - DRINKS[l].r, y)));
+    b.vx = vx; b.vy = vy; b.born = -10; return b;
+  });
+  particles = []; floaters = [];
+  score = Math.max(0, Math.round(d.score));
+  maxLevel = Math.max(2, Math.min(MAX, d.maxLevel | 0));
+  recordAtStart = Math.min(record, d.recordAtStart | 0);
+  combo = 0; comboT = 0; dangerT = 0;
+  aimX = d.aimX; nextLevel = d.nextLevel;
+  held = d.held === null ? null : makeBody(d.held, clampX(aimX, DRINKS[d.held].r), HELD_Y);
+  if (held) held.born = -10; else spawnTimer = 0;
+  $('nextImg').src = icons[nextLevel];
+  updateScore();
+}
+function resumeGame() {
+  state = 'play'; last = performance.now();
+  $('startOv').hidden = true; $('overOv').hidden = true;
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveGame(); });
+window.addEventListener('pagehide', saveGame);
+window.addEventListener('blur', saveGame);
+setInterval(saveGame, 2000);
 
 // ---------- Schleife ----------
 let last = performance.now();
@@ -1113,7 +1174,16 @@ function demoBoard() {
 
 refreshLadder();
 updateScore();
-demoBoard();
+saved = loadSave();
+if (saved && saved.bodies.length + (saved.held === null ? 0 : 1) > 0) {
+  restoreBoard(saved);
+  $('startOv').querySelector('h2').textContent = 'Willkommen zurück!';
+  $('startOv').querySelectorAll('.card > p:not(#resumeNote)').forEach(el => { el.hidden = true; });
+  $('resumeNote').textContent = 'Deine Theke wartet noch auf dich: ' + score.toLocaleString('de-DE') + ' Punkte. Du kannst genau da weiterspielen, wo du aufgehört hast.';
+  $('resumeNote').hidden = false;
+  $('startBtn').textContent = 'Weiterspielen';
+  $('freshBtn').hidden = false;
+} else { saved = null; clearSave(); demoBoard(); }
 resize();
 if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { counterCanvas = null; resize(); });
 requestAnimationFrame(loop);
